@@ -1,0 +1,1749 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Canlı Hava & Yağış Radarı • Emre Çelik</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: #f8fafc;
+      background: #070b14;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* Tam ekran dinamik atmosferik arka plan */
+    #atmosphereCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 0;
+      display: block;
+      pointer-events: none;
+    }
+
+    .glass-panel {
+      background: rgba(11, 18, 34, 0.56);
+      backdrop-filter: blur(22px) saturate(150%);
+      -webkit-backdrop-filter: blur(22px) saturate(150%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 18px 42px -16px rgba(0, 0, 0, 0.55);
+    }
+
+    .glass-strong {
+      background: rgba(10, 16, 30, 0.74);
+      backdrop-filter: blur(24px) saturate(165%);
+      -webkit-backdrop-filter: blur(24px) saturate(165%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.62);
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* 10 günlük sıcaklık aralığı çubuğu */
+    .temp-bar-track {
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.15);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .temp-bar-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8, #fde047, #fb7185);
+    }
+
+    /* Leaflet koyu tema ve z-index uyumu */
+    #radarMap {
+      width: 100%;
+      height: 360px;
+      border-radius: 18px;
+      z-index: 1;
+      background: #0b1220;
+    }
+
+    @media (min-width: 640px) {
+      #radarMap {
+        height: 410px;
+      }
+    }
+
+    .leaflet-container {
+      font-family: 'Inter', sans-serif !important;
+    }
+
+    .leaflet-control-attribution {
+      background: rgba(10, 16, 30, 0.75) !important;
+      color: rgba(255, 255, 255, 0.65) !important;
+      font-size: 10px !important;
+      border-top-left-radius: 8px;
+    }
+
+    .leaflet-control-attribution a {
+      color: #7dd3fc !important;
+    }
+
+    /* Harita üzerindeki canlı konum nabız ikonu */
+    .radar-pulse-marker {
+      position: relative;
+      width: 22px;
+      height: 22px;
+    }
+
+    .radar-pulse-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background: rgba(56, 189, 248, 0.45);
+      animation: pulseRing 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    }
+
+    .radar-pulse-core {
+      position: absolute;
+      top: 5px;
+      left: 5px;
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.9);
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      100% { transform: scale(2.4); opacity: 0; }
+    }
+
+    /* Özel zaman çizelgesi kaydırıcısı */
+    input[type="range"].radar-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(255, 255, 255, 0.18);
+      height: 6px;
+      border-radius: 999px;
+      outline: none;
+    }
+
+    input[type="range"].radar-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #ffffff;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    }
+
+    .pill-active {
+      background: rgba(255, 255, 255, 0.25) !important;
+      border-color: rgba(255, 255, 255, 0.65) !important;
+      color: #ffffff !important;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-sky-400/30 selection:text-white">
+  <!-- Dinamik Gökyüzü Canvas Katmanı -->
+  <canvas id="atmosphereCanvas"></canvas>
+
+  <div class="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 pt-4 pb-12 min-h-screen flex flex-col">
+
+    <!-- Üst Arama ve GPS Çubuğu -->
+    <header class="relative z-30 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 mb-3">
+      <div class="relative flex-1">
+        <div class="glass-strong rounded-full flex items-center px-4 py-2.5 focus-within:border-sky-300/60 transition">
+          <svg class="w-4 h-4 text-white/70 shrink-0 mr-2.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" />
+          </svg>
+          <input
+            id="searchInput"
+            type="text"
+            autocomplete="off"
+            placeholder="İlçe, şehir veya köy ara (ör. Çağlayancerit, Melikgazi)"
+            class="w-full bg-transparent text-sm text-white placeholder-white/60 focus:outline-none"
+          />
+          <button
+            id="searchBtn"
+            type="button"
+            class="ml-2 px-3.5 py-1 rounded-full bg-white/20 hover:bg-white/30 active:scale-95 text-xs font-semibold text-white transition cursor-pointer shrink-0"
+          >
+            Ara
+          </button>
+        </div>
+
+        <!-- Otomatik Tamamlama Önerileri -->
+        <div
+          id="suggestionsBox"
+          class="hidden absolute left-0 right-0 mt-2 rounded-2xl bg-slate-950/95 backdrop-blur-2xl border border-white/20 shadow-2xl overflow-hidden divide-y divide-white/10"
+        ></div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button
+          id="gpsBtn"
+          type="button"
+          class="flex-1 sm:flex-initial glass-strong hover:bg-white/20 active:scale-95 rounded-full px-4 py-2.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
+        >
+          <span id="gpsBtnDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span id="gpsBtnText">GPS Konumum</span>
+        </button>
+
+        <button
+          id="refreshBtn"
+          type="button"
+          title="Verileri Yenile"
+          class="glass-strong hover:bg-white/20 active:scale-95 rounded-full p-2.5 text-white transition cursor-pointer"
+        >
+          <svg id="refreshIcon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Atmosfer Önizleme Seçicisi -->
+    <section class="glass-panel rounded-2xl p-2.5 mb-3.5">
+      <div class="flex items-center justify-between px-1.5 mb-1.5">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-white/75">Atmosfer Görünümü</span>
+        <span id="themeStatusLabel" class="text-[11px] font-medium text-sky-200">Gerçek Havaya Bağlı</span>
+      </div>
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <button type="button" data-theme="auto" class="theme-pill pill-active px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white/90 whitespace-nowrap transition cursor-pointer">
+          🔄 Gerçek Havaya Dön
+        </button>
+        <button type="button" data-theme="sunny" class="theme-pill px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white/90 whitespace-nowrap transition cursor-pointer">
+          ☀️ Güneşli
+        </button>
+        <button type="button" data-theme="rainy" class="theme-pill px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white/90 whitespace-nowrap transition cursor-pointer">
+          🌧️ Yağmurlu
+        </button>
+        <button type="button" data-theme="snowy" class="theme-pill px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white/90 whitespace-nowrap transition cursor-pointer">
+          ❄️ Karlı
+        </button>
+        <button type="button" data-theme="stormy" class="theme-pill px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white/90 whitespace-nowrap transition cursor-pointer">
+          ⛈️ Fırtınalı
+        </button>
+        <button type="button" data-theme="night" class="theme-pill px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white/90 whitespace-nowrap transition cursor-pointer">
+          🌙 Gece
+        </button>
+      </div>
+    </section>
+
+    <!-- Şeffaf GPS & Harita Başlangıç Kartı (Asla Sahte Şehir Atamaz) -->
+    <section id="gpsBanner" class="glass-strong rounded-3xl p-4 sm:p-5 mb-4 border border-white/20">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+        <div class="space-y-1 flex-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="gpsBannerDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+            <h2 id="gpsBannerTitle" class="text-sm sm:text-base font-bold text-white">GPS İzni Bekleniyor...</h2>
+            <span id="gpsStateBadge" class="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-medium text-white/85">
+              Konum Doğrulaması
+            </span>
+          </div>
+          <p id="gpsBannerDesc" class="text-xs sm:text-sm text-white/80 leading-relaxed">
+            Tam bulunduğunuz noktanın verisini almak için konum izni istendi. Başka bir il kesinlikle otomatik atanmaz; dilerseniz yukarıdan aratabilir veya aşağıdaki radar haritasında istediğiniz noktaya dokunabilirsiniz.
+          </p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            id="retryGpsBtn"
+            type="button"
+            class="px-4 py-2.5 rounded-full bg-sky-500/30 hover:bg-sky-500/45 active:scale-95 border border-sky-300/50 text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
+          >
+            GPS Konumu Al
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ana İçerik Akışı -->
+    <main class="space-y-4 flex-1">
+
+      <!-- Kahraman (Hero) Hava Durumu Özeti -->
+      <section id="heroSection" class="hidden text-center pt-1 pb-3 px-2 drop-shadow-[0_3px_20px_rgba(0,0,0,0.45)]">
+        <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-black/30 backdrop-blur-md border border-white/20 text-[11px] font-semibold text-white/95 mb-2">
+          <span id="heroSourceDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span id="heroSourceText">Doğrulanmış GPS Konumu</span>
+        </div>
+
+        <h1 id="locName" class="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+          —
+        </h1>
+        <p id="locCoords" class="text-xs text-white/75 mt-1 tabular-nums">
+          —
+        </p>
+
+        <div id="tempHero" class="text-7xl sm:text-8xl font-light tracking-tighter text-white my-1.5 tabular-nums">
+          --°
+        </div>
+
+        <div id="condHero" class="text-lg sm:text-xl font-semibold text-white">
+          —
+        </div>
+
+        <div id="hiloHero" class="text-sm text-white/90 mt-1 tabular-nums">
+          Hissedilen --° • Y: --°  D: --°
+        </div>
+
+        <!-- Çoklu Model Tutarlılık Çubuğu -->
+        <div class="mt-3.5 flex justify-center">
+          <div id="modelBar" class="glass-panel rounded-full px-4 py-2 text-xs sm:text-sm text-white flex flex-wrap items-center justify-center gap-x-3 gap-y-1 tabular-nums">
+            Modeller karşılaştırılıyor...
+          </div>
+        </div>
+      </section>
+
+      <!-- Günlük Hayata Uygun Türkçe Hava Özeti & Tavsiye Kartı -->
+      <section id="adviceCard" class="hidden glass-panel rounded-3xl p-4 sm:p-5 border-l-4 border-l-sky-400">
+        <div class="flex items-start gap-3">
+          <div id="adviceIcon" class="text-2xl shrink-0 mt-0.5">🧭</div>
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-xs font-bold uppercase tracking-wider text-sky-300">Günlük Hava Özeti & Tavsiye</h2>
+              <span id="nowcastTag" class="px-2 py-0.5 rounded-full bg-sky-400/20 border border-sky-300/30 text-[11px] font-semibold text-sky-200">
+                2 Saatlik Yakın Takip
+              </span>
+            </div>
+            <p id="adviceText" class="text-sm sm:text-[15px] text-white/95 leading-relaxed font-medium">
+              Konum seçildiğinde yağış yakınlığı ve günlük giyim/dışarı çıkma tavsiyesi burada görünür.
+            </p>
+            <p id="proximityText" class="text-xs text-white/75 leading-relaxed">
+              —
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CANLI DOPPLER YAĞIŞ RADARI & KIZILÖTESİ UYDU HARİTASI (Merkez Bileşen) -->
+      <section class="glass-panel rounded-3xl p-4 sm:p-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span>
+              <h2 class="text-sm sm:text-base font-bold text-white">Canlı Yağış Radarı & Uydu Takibi</h2>
+            </div>
+            <p class="text-xs text-white/70 mt-0.5">
+              15 km ve 40 km mesafe halkaları • Haritada herhangi bir noktaya dokunarak oranın havasını sorgulayabilirsiniz
+            </p>
+          </div>
+
+          <!-- Radar / Uydu Katman Değiştirici -->
+          <div class="inline-flex p-1 rounded-full bg-black/35 border border-white/15 self-start sm:self-auto">
+            <button
+              id="layerRadarBtn"
+              type="button"
+              class="px-3 py-1.5 rounded-full text-xs font-semibold bg-sky-500/35 text-white border border-sky-300/40 transition cursor-pointer"
+            >
+              🌧️ Yağış Radarı
+            </button>
+            <button
+              id="layerSatBtn"
+              type="button"
+              class="px-3 py-1.5 rounded-full text-xs font-semibold text-white/75 hover:text-white transition cursor-pointer"
+            >
+              🛰️ Uydu Bulut (IR)
+            </button>
+          </div>
+        </div>
+
+        <!-- Etkileşimli Harita Konteyneri -->
+        <div class="relative rounded-2xl overflow-hidden border border-white/15">
+          <div id="radarMap"></div>
+
+          <!-- Sol Üst Harita Bilgi Rozeti -->
+          <div class="absolute top-3 left-3 z-[500] pointer-events-none flex flex-wrap gap-1.5">
+            <span class="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white">
+              İç Halka: 15 km • Dış Halka: 40 km
+            </span>
+          </div>
+
+          <!-- Sağ Üst Konuma Odaklan Butonu -->
+          <button
+            id="recenterMapBtn"
+            type="button"
+            title="Seçili Konuma Odaklan"
+            class="absolute top-3 right-3 z-[500] px-3 py-1.5 rounded-xl bg-slate-950/85 hover:bg-slate-900 backdrop-blur-md border border-white/20 text-xs font-semibold text-white shadow-lg transition cursor-pointer"
+          >
+            🎯 Konuma Dön
+          </button>
+        </div>
+
+        <!-- Radar Zaman Çizelgesi ve Oynatma Kontrolleri -->
+        <div class="mt-3 bg-black/30 rounded-2xl p-3 border border-white/10 space-y-2.5">
+          <div class="flex items-center gap-3">
+            <button
+              id="radarPlayBtn"
+              type="button"
+              class="px-3.5 py-1.5 rounded-full bg-sky-500/30 hover:bg-sky-500/45 border border-sky-300/45 text-xs font-bold text-white flex items-center gap-1.5 shrink-0 transition cursor-pointer"
+            >
+              <span id="radarPlayIcon">⏸</span>
+              <span id="radarPlayText">Duraklat</span>
+            </button>
+
+            <input
+              id="radarSlider"
+              type="range"
+              min="0"
+              max="0"
+              value="0"
+              class="radar-slider flex-1"
+            />
+
+            <div id="radarTimestamp" class="text-xs font-bold text-sky-200 tabular-nums shrink-0 min-w-[78px] text-right">
+              Yükleniyor...
+            </div>
+          </div>
+
+          <!-- dBZ Yağış Şiddeti Renk Skalası -->
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px] text-white/80">
+            <span class="font-semibold text-white/70">Yağış Şiddeti (dBZ):</span>
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-[#38bdf8]"></span>Hafif Yağmur
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-[#22c55e]"></span>Orta
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-[#facc15]"></span>Kuvvetli
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-[#ef4444]"></span>Şiddetli Sağanak
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-[#d946ef]"></span>Dolu / Fırtına
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Detaylı Hava Tahmin Bölümleri (Konum Seçilince Açılır) -->
+      <div id="forecastSections" class="hidden space-y-4">
+
+        <!-- Önümüzdeki 24 Saat -->
+        <section class="glass-panel rounded-3xl p-4 sm:p-5">
+          <div class="flex items-center justify-between pb-3 mb-3 border-b border-white/15">
+            <span class="text-xs font-bold uppercase tracking-wider text-white/80">Önümüzdeki 24 Saat</span>
+            <span class="text-xs text-white/65">Sıcaklık • Yağış • Rüzgar</span>
+          </div>
+          <div id="hourlyList" class="flex gap-2.5 overflow-x-auto no-scrollbar pb-1"></div>
+        </section>
+
+        <!-- 10 Günlük Görünüm -->
+        <section class="glass-panel rounded-3xl p-4 sm:p-5">
+          <div class="flex items-center justify-between pb-3 mb-1 border-b border-white/15">
+            <span class="text-xs font-bold uppercase tracking-wider text-white/80">10 Günlük Tahmin</span>
+            <span class="text-xs text-white/65">Gece En Düşük / Gündüz En Yüksek</span>
+          </div>
+          <div id="dailyList" class="divide-y divide-white/10"></div>
+        </section>
+
+        <!-- 4'lü Meteorolojik Telemetri Kartları -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+          <!-- 1. Rüzgar & Pusula -->
+          <div class="glass-panel rounded-3xl p-5 flex items-center justify-between gap-4">
+            <div class="space-y-1.5">
+              <div class="text-xs font-bold uppercase tracking-wider text-white/80">Rüzgar & Hamle</div>
+              <div id="windStat" class="text-2xl sm:text-3xl font-bold text-white tabular-nums">-- km/s</div>
+              <p id="windSub" class="text-xs text-white/80 leading-relaxed">
+                Yön ve rüzgar hamlesi bekleniyor.
+              </p>
+            </div>
+            <div class="relative w-24 h-24 shrink-0 flex items-center justify-center">
+              <svg viewBox="0 0 100 100" class="w-full h-full">
+                <circle cx="50" cy="50" r="44" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.28)" stroke-width="1.5" />
+                <circle cx="50" cy="50" r="35" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1" stroke-dasharray="2 4" />
+                <text x="50" y="15" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="700">K</text>
+                <text x="86" y="53" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="9" font-weight="600">D</text>
+                <text x="50" y="91" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="9" font-weight="600">G</text>
+                <text x="14" y="53" text-anchor="middle" fill="rgba(255,255,255,0.75)" font-size="9" font-weight="600">B</text>
+                <g id="compassNeedle" transform="rotate(0 50 50)" style="transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);">
+                  <line x1="50" y1="74" x2="50" y2="24" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" />
+                  <polygon points="50,17 44,29 56,29" fill="#38bdf8" />
+                  <circle cx="50" cy="74" r="3.5" fill="#ffffff" />
+                </g>
+                <circle cx="50" cy="50" r="4" fill="#ffffff" />
+              </svg>
+            </div>
+          </div>
+
+          <!-- 2. Nem & Çiy Noktası -->
+          <div class="glass-panel rounded-3xl p-5 flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs font-bold uppercase tracking-wider text-white/80">Nem & Çiy Noktası</span>
+              <span id="comfortBadge" class="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold text-white">—</span>
+            </div>
+            <div class="flex items-baseline gap-3 my-1">
+              <span id="humStat" class="text-2xl sm:text-3xl font-bold text-white tabular-nums">%--</span>
+              <span class="text-white/35">|</span>
+              <span id="dewStat" class="text-lg sm:text-xl font-semibold text-sky-200 tabular-nums">Çiy: --°</span>
+            </div>
+            <p id="humSub" class="text-xs text-white/80 leading-relaxed">
+              Hissedilen sıcaklık ve bulut örtüsü bilgisi.
+            </p>
+          </div>
+
+          <!-- 3. Atmosfer Basıncı (Barometre) -->
+          <div class="glass-panel rounded-3xl p-5 flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs font-bold uppercase tracking-wider text-white/80">Atmosfer Basıncı</span>
+              <span id="pressureLabel" class="text-xs font-semibold text-sky-200">Dengeli</span>
+            </div>
+            <div id="pressureStat" class="text-2xl sm:text-3xl font-bold text-white tabular-nums my-1">
+              ---- hPa
+            </div>
+            <div class="w-full h-2 rounded-full bg-white/15 relative my-2">
+              <div class="h-full rounded-full bg-gradient-to-r from-sky-400 via-emerald-300 to-amber-300 w-full opacity-80"></div>
+              <div id="pressureMarker" class="w-3.5 h-3.5 rounded-full bg-white border-2 border-slate-950 shadow absolute top-1/2 -translate-y-1/2 -translate-x-1/2" style="left: 50%;"></div>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-white/65 tabular-nums">
+              <span>Alçak (980)</span>
+              <span>Normal (1013)</span>
+              <span>Yüksek (1045)</span>
+            </div>
+          </div>
+
+          <!-- 4. UV İndeksi & Güneş Döngüsü -->
+          <div class="glass-panel rounded-3xl p-5 flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs font-bold uppercase tracking-wider text-white/80">UV İndeksi & Güneş</span>
+              <span id="uvBadge" class="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold text-white">—</span>
+            </div>
+            <div class="my-0.5">
+              <svg viewBox="0 0 220 68" class="w-full h-14 overflow-visible">
+                <defs>
+                  <linearGradient id="sunCycleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="#38bdf8" />
+                    <stop offset="50%" stop-color="#fde047" />
+                    <stop offset="100%" stop-color="#fb7185" />
+                  </linearGradient>
+                </defs>
+                <line x1="12" y1="56" x2="208" y2="56" stroke="rgba(255,255,255,0.22)" stroke-width="1.2" />
+                <path d="M 22 56 Q 110 -6 198 56" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="2" stroke-dasharray="4 4" />
+                <path d="M 22 56 Q 110 -6 198 56" fill="none" stroke="url(#sunCycleGrad)" stroke-width="2.4" stroke-linecap="round" />
+                <g id="sunMarker" transform="translate(110, 25)">
+                  <circle r="7.5" fill="rgba(253, 224, 71, 0.35)" />
+                  <circle r="4" fill="#fef08a" stroke="#ffffff" stroke-width="1.2" />
+                </g>
+              </svg>
+            </div>
+            <div class="flex items-center justify-between text-xs text-white/85 tabular-nums pt-0.5">
+              <span>Doğuş: <strong id="sunriseText">--:--</strong></span>
+              <span id="uvStat" class="text-amber-200 font-semibold">UV --</span>
+              <span>Batış: <strong id="sunsetText">--:--</strong></span>
+            </div>
+          </div>
+
+        </section>
+      </div>
+
+    </main>
+
+    <!-- Geliştirici İmzası -->
+    <footer class="mt-10 pt-5 border-t border-white/15 text-center space-y-1">
+      <div class="text-xs sm:text-sm text-white/90">
+        Geliştirici: <strong class="font-bold text-white">Emre Çelik</strong>
+      </div>
+      <div class="text-[11px] text-white/65">
+        Canlı Yağış Radarı & Kızılötesi Uydu (RainViewer) • Çoklu Sayısal Hava Modeli (Open-Meteo Hibrit • ECMWF • GFS)
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. HAVA DURUMU KODLARI VE TEMA EŞLEŞTİRMESİ
+    // =========================================================================
+    const WMO = {
+      0: ["Açık ve Güneşli", "☀️", "sunny"],
+      1: ["Çoğunlukla Açık", "🌤️", "sunny"],
+      2: ["Parçalı Bulutlu", "⛅", "partly"],
+      3: ["Kapalı / Çok Bulutlu", "☁️", "cloudy"],
+      45: ["Sisli", "🌫️", "foggy"],
+      48: ["Yoğun Kırağı / Sis", "🌫️", "foggy"],
+      51: ["Hafif Çiseleme", "🌦️", "rainy"],
+      53: ["Çiseleme", "🌦️", "rainy"],
+      55: ["Yoğun Çiseleme", "🌧️", "rainy"],
+      56: ["Dondurucu Çiseleme", "🌨️", "rainy"],
+      57: ["Yoğun Dondurucu Çiseleme", "🌨️", "rainy"],
+      61: ["Hafif Yağmur", "🌧️", "rainy"],
+      63: ["Yağmurlu", "🌧️", "rainy"],
+      65: ["Kuvvetli Yağmur", "⛈️", "rainy"],
+      66: ["Dondurucu Yağmur", "🌨️", "rainy"],
+      67: ["Kuvvetli Dondurucu Yağmur", "🌨️", "rainy"],
+      71: ["Hafif Kar Yağışı", "🌨️", "snowy"],
+      73: ["Kar Yağışlı", "❄️", "snowy"],
+      75: ["Yoğun Kar Yağışı", "❄️", "snowy"],
+      77: ["Kar Taneleri", "❄️", "snowy"],
+      80: ["Hafif Sağanak", "🌦️", "rainy"],
+      81: ["Sağanak Yağış", "🌧️", "rainy"],
+      82: ["Kuvvetli Sağanak", "⛈️", "rainy"],
+      85: ["Hafif Kar Sağanağı", "🌨️", "snowy"],
+      86: ["Yoğun Kar Sağanağı", "❄️", "snowy"],
+      95: ["Gökgürültülü Fırtına", "⛈️", "stormy"],
+      96: ["Dolu ve Fırtına", "⛈️", "stormy"],
+      99: ["Şiddetli Fırtına", "⛈️", "stormy"]
+    };
+
+    const state = {
+      lat: null,
+      lon: null,
+      label: "",
+      sourceType: "GPS",
+      liveIsDay: new Date().getHours() >= 6 && new Date().getHours() < 19,
+      liveTheme: "partly",
+      liveWindKmh: 14,
+      liveCloudCover: 40,
+      previewTheme: "auto",
+      flashAlpha: 0,
+      boltPoints: null
+    };
+
+    // =========================================================================
+    // 2. CANLI ATMOSFERİK GÖKYÜZÜ CANVAS MOTORU
+    // =========================================================================
+    const canvas = document.getElementById("atmosphereCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const clouds = Array.from({ length: 12 }, (_, i) => ({
+      x: Math.random() * 1900,
+      y: 45 + ((i * 76) % 520),
+      w: 220 + Math.random() * 250,
+      h: 62 + Math.random() * 48,
+      speedFactor: 0.4 + Math.random() * 0.75,
+      alpha: 0.15 + Math.random() * 0.2
+    }));
+
+    const stars = Array.from({ length: 125 }, () => ({
+      x: Math.random(),
+      y: Math.random() * 0.72,
+      r: 0.7 + Math.random() * 1.7,
+      phase: Math.random() * Math.PI * 2,
+      speed: 1.1 + Math.random() * 1.8
+    }));
+
+    const raindrops = Array.from({ length: 140 }, () => ({
+      x: Math.random() * 1900,
+      y: Math.random() * 1000,
+      len: 14 + Math.random() * 18,
+      speed: 12 + Math.random() * 9,
+      width: 1.1 + Math.random() * 0.8
+    }));
+    const splashes = [];
+
+    const snowflakes = Array.from({ length: 135 }, (_, i) => {
+      const layer = i % 3;
+      return {
+        x: Math.random() * 1900,
+        y: Math.random() * 1000,
+        r: layer === 0 ? 1.6 : layer === 1 ? 2.8 : 4.2,
+        speedY: layer === 0 ? 1.1 : layer === 1 ? 1.9 : 2.8,
+        swayAmp: layer === 0 ? 0.4 : layer === 1 ? 0.85 : 1.35,
+        swayFreq: 0.8 + Math.random() * 1.4,
+        phase: Math.random() * Math.PI * 2,
+        alpha: layer === 0 ? 0.55 : layer === 1 ? 0.78 : 0.94
+      };
+    });
+
+    let shootingStar = null;
+
+    function getVisualTheme() {
+      if (state.previewTheme === "auto") {
+        return {
+          isDay: state.liveIsDay,
+          theme: state.liveTheme,
+          windKmh: state.liveWindKmh,
+          cloudCover: state.liveCloudCover
+        };
+      }
+      if (state.previewTheme === "night") return { isDay: false, theme: "sunny", windKmh: 10, cloudCover: 15 };
+      if (state.previewTheme === "sunny") return { isDay: true, theme: "sunny", windKmh: 12, cloudCover: 18 };
+      if (state.previewTheme === "rainy") return { isDay: true, theme: "rainy", windKmh: 26, cloudCover: 88 };
+      if (state.previewTheme === "snowy") return { isDay: true, theme: "snowy", windKmh: 14, cloudCover: 85 };
+      if (state.previewTheme === "stormy") return { isDay: false, theme: "stormy", windKmh: 42, cloudCover: 98 };
+      return { isDay: state.liveIsDay, theme: state.liveTheme, windKmh: state.liveWindKmh, cloudCover: state.liveCloudCover };
+    }
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function generateLightningBolt(w, h) {
+      const pts = [];
+      let x = w * (0.25 + Math.random() * 0.5);
+      let y = 0;
+      pts.push({ x, y });
+      while (y < h * 0.65) {
+        x += (Math.random() - 0.5) * 75;
+        y += 28 + Math.random() * 38;
+        pts.push({ x, y });
+      }
+      return pts;
+    }
+
+    function drawAtmosphere(timeMs) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const t = timeMs * 0.001;
+      const vis = getVisualTheme();
+      const windPxPerSec = Math.max(12, vis.windKmh * 1.5);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      if (vis.theme === "stormy") {
+        grad.addColorStop(0, "#080c16");
+        grad.addColorStop(0.55, "#151f33");
+        grad.addColorStop(1, "#233147");
+      } else if (!vis.isDay) {
+        grad.addColorStop(0, "#030612");
+        grad.addColorStop(0.55, "#0b1630");
+        grad.addColorStop(1, "#16274a");
+      } else if (vis.theme === "rainy") {
+        grad.addColorStop(0, "#1e293b");
+        grad.addColorStop(0.55, "#334155");
+        grad.addColorStop(1, "#475569");
+      } else if (vis.theme === "snowy") {
+        grad.addColorStop(0, "#3b4f66");
+        grad.addColorStop(0.55, "#5c748f");
+        grad.addColorStop(1, "#8ca3ba");
+      } else if (vis.theme === "foggy" || vis.theme === "cloudy") {
+        grad.addColorStop(0, "#334155");
+        grad.addColorStop(0.6, "#52667d");
+        grad.addColorStop(1, "#788ea6");
+      } else {
+        grad.addColorStop(0, "#0284c7");
+        grad.addColorStop(0.5, "#0ea5e9");
+        grad.addColorStop(1, "#7dd3fc");
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Gece yıldızları
+      if (!vis.isDay && vis.theme !== "stormy") {
+        for (const s of stars) {
+          const tw = 0.25 + 0.75 * Math.abs(Math.sin(t * s.speed + s.phase));
+          ctx.fillStyle = `rgba(255, 255, 255, ${tw.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (!shootingStar && Math.random() < 0.005) {
+          shootingStar = { x: Math.random() * w * 0.7, y: Math.random() * h * 0.26, vx: 8.5, vy: 3.6, life: 1 };
+        }
+        if (shootingStar) {
+          shootingStar.x += shootingStar.vx;
+          shootingStar.y += shootingStar.vy;
+          shootingStar.life -= 0.025;
+          const tail = ctx.createLinearGradient(shootingStar.x, shootingStar.y, shootingStar.x - 75, shootingStar.y - 32);
+          tail.addColorStop(0, `rgba(255,255,255,${Math.max(0, shootingStar.life)})`);
+          tail.addColorStop(1, "rgba(255,255,255,0)");
+          ctx.strokeStyle = tail;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(shootingStar.x, shootingStar.y);
+          ctx.lineTo(shootingStar.x - 75, shootingStar.y - 32);
+          ctx.stroke();
+          if (shootingStar.life <= 0) shootingStar = null;
+        }
+      }
+
+      // Güneş veya Ay
+      if (vis.theme !== "stormy" && vis.theme !== "rainy") {
+        const orbX = w * 0.8 + Math.sin(t * 0.2) * 18;
+        const orbY = h * 0.16 + Math.cos(t * 0.2) * 10;
+
+        if (vis.isDay && (vis.theme === "sunny" || vis.theme === "partly")) {
+          ctx.save();
+          ctx.translate(orbX, orbY);
+          ctx.rotate(t * 0.08);
+          for (let r = 0; r < 12; r++) {
+            ctx.rotate(Math.PI / 6);
+            const rayGrad = ctx.createLinearGradient(0, 0, 0, 250);
+            rayGrad.addColorStop(0, "rgba(254, 249, 195, 0.2)");
+            rayGrad.addColorStop(1, "rgba(254, 249, 195, 0)");
+            ctx.fillStyle = rayGrad;
+            ctx.beginPath();
+            ctx.moveTo(-10, 0);
+            ctx.lineTo(10, 0);
+            ctx.lineTo(32, 250);
+            ctx.lineTo(-32, 250);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        const glowRadius = vis.isDay ? 180 : 135;
+        const glow = ctx.createRadialGradient(orbX, orbY, 10, orbX, orbY, glowRadius);
+        if (vis.isDay) {
+          glow.addColorStop(0, "rgba(254, 252, 232, 0.96)");
+          glow.addColorStop(0.28, "rgba(253, 224, 71, 0.36)");
+          glow.addColorStop(1, "rgba(253, 224, 71, 0)");
+        } else {
+          glow.addColorStop(0, "rgba(241, 245, 249, 0.9)");
+          glow.addColorStop(0.32, "rgba(186, 230, 253, 0.24)");
+          glow.addColorStop(1, "rgba(186, 230, 253, 0)");
+        }
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Hareketli bulutlar
+      const cloudCount = Math.max(3, Math.min(12, Math.round((vis.cloudCover / 100) * 12)));
+      for (let i = 0; i < cloudCount; i++) {
+        const c = clouds[i];
+        c.x += windPxPerSec * c.speedFactor * 0.016;
+        if (c.x - c.w > w + 90) c.x = -c.w - 90;
+        const bobY = c.y + Math.sin(t * 0.7 + i) * 7;
+        const isDarkCloud = vis.theme === "stormy" || vis.theme === "rainy" || !vis.isDay;
+        ctx.fillStyle = isDarkCloud
+          ? `rgba(148, 163, 184, ${(c.alpha * 0.68).toFixed(2)})`
+          : `rgba(255, 255, 255, ${c.alpha.toFixed(2)})`;
+
+        ctx.beginPath();
+        ctx.ellipse(c.x, bobY, c.w * 0.5, c.h * 0.38, 0, 0, Math.PI * 2);
+        ctx.ellipse(c.x - c.w * 0.25, bobY + 5, c.w * 0.32, c.h * 0.3, 0, 0, Math.PI * 2);
+        ctx.ellipse(c.x + c.w * 0.25, bobY + 6, c.w * 0.35, c.h * 0.32, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Yağmur
+      if (vis.theme === "rainy" || vis.theme === "stormy") {
+        const tilt = Math.min(5.5, vis.windKmh * 0.11);
+        ctx.strokeStyle = "rgba(186, 230, 253, 0.56)";
+        for (const d of raindrops) {
+          d.x += tilt;
+          d.y += d.speed;
+          if (d.y > h - 12) {
+            if (splashes.length < 34 && Math.random() < 0.35) {
+              splashes.push({ x: d.x, y: h - 8 - Math.random() * 14, r: 1, alpha: 0.65 });
+            }
+            d.y = -25;
+            d.x = Math.random() * (w + 160) - 60;
+          }
+          if (d.x > w + 50) d.x = -30;
+          ctx.lineWidth = d.width;
+          ctx.beginPath();
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x + tilt * 2.3, d.y + d.len);
+          ctx.stroke();
+        }
+
+        for (let i = splashes.length - 1; i >= 0; i--) {
+          const sp = splashes[i];
+          sp.r += 0.65;
+          sp.alpha -= 0.035;
+          if (sp.alpha <= 0) {
+            splashes.splice(i, 1);
+            continue;
+          }
+          ctx.strokeStyle = `rgba(224, 242, 254, ${sp.alpha.toFixed(2)})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(sp.x, sp.y, sp.r * 2.2, sp.r * 0.6, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // Kar
+      if (vis.theme === "snowy") {
+        const windDrift = Math.min(2.5, vis.windKmh * 0.05);
+        for (const sf of snowflakes) {
+          sf.y += sf.speedY;
+          sf.x += windDrift + Math.sin(t * sf.swayFreq + sf.phase) * sf.swayAmp;
+          if (sf.y > h + 10) {
+            sf.y = -12;
+            sf.x = Math.random() * (w + 80) - 40;
+          }
+          if (sf.x > w + 20) sf.x = -20;
+          if (sf.x < -20) sf.x = w + 20;
+          ctx.fillStyle = `rgba(255, 255, 255, ${sf.alpha})`;
+          ctx.beginPath();
+          ctx.arc(sf.x, sf.y, sf.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Fırtına şimşeği
+      if (vis.theme === "stormy" && Math.random() < 0.007) {
+        state.flashAlpha = 0.42;
+        state.boltPoints = generateLightningBolt(w, h);
+      }
+      if (state.flashAlpha > 0) {
+        ctx.fillStyle = `rgba(224, 242, 254, ${state.flashAlpha.toFixed(2)})`;
+        ctx.fillRect(0, 0, w, h);
+        if (state.boltPoints && state.flashAlpha > 0.18) {
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(state.flashAlpha * 1.9).toFixed(2)})`;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          state.boltPoints.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.stroke();
+        }
+        state.flashAlpha = Math.max(0, state.flashAlpha - 0.028);
+      }
+
+      requestAnimationFrame(drawAtmosphere);
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+    requestAnimationFrame(drawAtmosphere);
+
+    // Atmosfer önizleme butonları
+    const THEME_TEXT = {
+      auto: "Gerçek Havaya Bağlı",
+      sunny: "Önizleme: Güneşli",
+      rainy: "Önizleme: Yağmurlu",
+      snowy: "Önizleme: Karlı",
+      stormy: "Önizleme: Fırtınalı",
+      night: "Önizleme: Gece"
+    };
+
+    document.querySelectorAll(".theme-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.previewTheme = btn.dataset.theme;
+        document.querySelectorAll(".theme-pill").forEach((b) => b.classList.remove("pill-active"));
+        btn.classList.add("pill-active");
+        document.getElementById("themeStatusLabel").textContent = THEME_TEXT[state.previewTheme] || "";
+      });
+    });
+
+    // =========================================================================
+    // 3. CANLI DOPPLER YAĞIŞ RADARI & KIZILÖTESİ UYDU HARİTASI (LEAFLET + RAINVIEWER)
+    // =========================================================================
+    const radarState = {
+      map: null,
+      marker: null,
+      ring15: null,
+      ring40: null,
+      host: "https://tilecache.rainviewer.com",
+      radarFrames: [],
+      satFrames: [],
+      activeLayerType: "radar", // "radar" | "satellite"
+      tileLayers: {},
+      currentIndex: 0,
+      isPlaying: true,
+      timer: null
+    };
+
+    function initRadarMap() {
+      // Türkiye geneli başlangıç görünümü (konum seçilince o noktaya odaklanır)
+      radarState.map = L.map("radarMap", {
+        center: [39.0, 35.2],
+        zoom: 6,
+        zoomControl: true
+      });
+
+      // Koyu yüksek kontrastlı harita altlığı (CartoDB Dark Matter)
+      L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+        attribution: '&copy; OpenStreetMap &copy; CARTO • Radar: RainViewer',
+        subdomains: "abcd",
+        maxZoom: 18
+      }).addTo(radarState.map);
+
+      // Haritada herhangi bir yere tıklandığında o koordinatın havasını getir
+      radarState.map.on("click", async (e) => {
+        const { lat, lng } = e.latlng;
+        updateMapLocationPin(lat, lng);
+        const placeName = await reverseGeocode(lat, lng);
+        await loadWeatherAt(lat, lng, placeName, "Haritadan Seçilen Nokta");
+      });
+
+      fetchRainViewerFrames();
+    }
+
+    function updateMapLocationPin(lat, lon) {
+      if (!radarState.map) return;
+
+      const pulseIcon = L.divIcon({
+        className: "",
+        html: '<div class="radar-pulse-marker"><div class="radar-pulse-ring"></div><div class="radar-pulse-core"></div></div>',
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+
+      if (!radarState.marker) {
+        radarState.marker = L.marker([lat, lon], { icon: pulseIcon }).addTo(radarState.map);
+      } else {
+        radarState.marker.setLatLng([lat, lon]);
+      }
+
+      // 15 km yakın yağış/fırtına halkası
+      if (!radarState.ring15) {
+        radarState.ring15 = L.circle([lat, lon], {
+          radius: 15000,
+          color: "#38bdf8",
+          weight: 1.5,
+          opacity: 0.75,
+          fillColor: "#38bdf8",
+          fillOpacity: 0.05,
+          dashArray: "5 5"
+        }).addTo(radarState.map);
+      } else {
+        radarState.ring15.setLatLng([lat, lon]);
+      }
+
+      // 40 km bölgesel yaklaşım halkası
+      if (!radarState.ring40) {
+        radarState.ring40 = L.circle([lat, lon], {
+          radius: 40000,
+          color: "#94a3b8",
+          weight: 1.2,
+          opacity: 0.55,
+          fillOpacity: 0,
+          dashArray: "4 6"
+        }).addTo(radarState.map);
+      } else {
+        radarState.ring40.setLatLng([lat, lon]);
+      }
+
+      radarState.map.setView([lat, lon], 9, { animate: true });
+    }
+
+    function clearRadarTileLayers() {
+      Object.values(radarState.tileLayers).forEach((layer) => {
+        if (radarState.map && radarState.map.hasLayer(layer)) {
+          radarState.map.removeLayer(layer);
+        }
+      });
+      radarState.tileLayers = {};
+    }
+
+    async function fetchRainViewerFrames() {
+      try {
+        const res = await fetch("https://api.rainviewer.com/public/weather-maps.json");
+        if (!res.ok) throw new Error("Radar verisi alınamadı");
+        const data = await res.json();
+
+        radarState.host = data.host || "https://tilecache.rainviewer.com";
+        const past = data.radar?.past || [];
+        const nowcast = data.radar?.nowcast || [];
+        radarState.radarFrames = [...past, ...nowcast];
+        radarState.satFrames = data.satellite?.infrared || [];
+
+        setupActiveRadarLayer();
+      } catch (_) {
+        document.getElementById("radarTimestamp").textContent = "Radar çevrimdışı";
+      }
+    }
+
+    function getActiveFrames() {
+      return radarState.activeLayerType === "radar" ? radarState.radarFrames : radarState.satFrames;
+    }
+
+    function setupActiveRadarLayer() {
+      clearRadarTileLayers();
+      const frames = getActiveFrames();
+      const slider = document.getElementById("radarSlider");
+
+      if (!frames.length) {
+        document.getElementById("radarTimestamp").textContent = "Kare yok";
+        return;
+      }
+
+      slider.min = "0";
+      slider.max = String(frames.length - 1);
+      // En güncel kareyi seç (nowcast varsa geçmişin son karesi)
+      const pastCount = radarState.activeLayerType === "radar"
+        ? frames.filter((f) => f.time * 1000 <= Date.now() + 300000).length
+        : frames.length;
+      radarState.currentIndex = Math.max(0, pastCount - 1);
+      slider.value = String(radarState.currentIndex);
+
+      showRadarFrame(radarState.currentIndex);
+      startRadarAnimation();
+    }
+
+    function showRadarFrame(index) {
+      const frames = getActiveFrames();
+      if (!frames.length || !radarState.map) return;
+
+      const safeIdx = ((index % frames.length) + frames.length) % frames.length;
+      radarState.currentIndex = safeIdx;
+      document.getElementById("radarSlider").value = String(safeIdx);
+
+      const frame = frames[safeIdx];
+      const key = `${radarState.activeLayerType}_${frame.time}`;
+
+      if (!radarState.tileLayers[key]) {
+        const url =
+          radarState.activeLayerType === "radar"
+            ? `${radarState.host}${frame.path}/256/{z}/{x}/{y}/2/1_1.png`
+            : `${radarState.host}${frame.path}/256/{z}/{x}/{y}/0/0_0.png`;
+
+        radarState.tileLayers[key] = L.tileLayer(url, {
+          tileSize: 256,
+          opacity: 0,
+          zIndex: 10
+        }).addTo(radarState.map);
+      }
+
+      Object.entries(radarState.tileLayers).forEach(([k, layer]) => {
+        layer.setOpacity(k === key ? 0.72 : 0);
+      });
+
+      const dt = new Date(frame.time * 1000);
+      const isFuture = frame.time * 1000 > Date.now() + 180000;
+      const timeStr = dt.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+      document.getElementById("radarTimestamp").textContent = isFuture ? `${timeStr} (Tahmin)` : timeStr;
+    }
+
+    function startRadarAnimation() {
+      stopRadarAnimation();
+      radarState.isPlaying = true;
+      document.getElementById("radarPlayIcon").textContent = "⏸";
+      document.getElementById("radarPlayText").textContent = "Duraklat";
+
+      radarState.timer = setInterval(() => {
+        const frames = getActiveFrames();
+        if (!frames.length) return;
+        showRadarFrame((radarState.currentIndex + 1) % frames.length);
+      }, 650);
+    }
+
+    function stopRadarAnimation() {
+      radarState.isPlaying = false;
+      document.getElementById("radarPlayIcon").textContent = "▶";
+      document.getElementById("radarPlayText").textContent = "Oynat";
+      if (radarState.timer) {
+        clearInterval(radarState.timer);
+        radarState.timer = null;
+      }
+    }
+
+    document.getElementById("radarPlayBtn").addEventListener("click", () => {
+      if (radarState.isPlaying) stopRadarAnimation();
+      else startRadarAnimation();
+    });
+
+    document.getElementById("radarSlider").addEventListener("input", (e) => {
+      stopRadarAnimation();
+      showRadarFrame(parseInt(e.target.value, 10));
+    });
+
+    document.getElementById("layerRadarBtn").addEventListener("click", () => {
+      radarState.activeLayerType = "radar";
+      document.getElementById("layerRadarBtn").className =
+        "px-3 py-1.5 rounded-full text-xs font-semibold bg-sky-500/35 text-white border border-sky-300/40 transition cursor-pointer";
+      document.getElementById("layerSatBtn").className =
+        "px-3 py-1.5 rounded-full text-xs font-semibold text-white/75 hover:text-white transition cursor-pointer";
+      setupActiveRadarLayer();
+    });
+
+    document.getElementById("layerSatBtn").addEventListener("click", () => {
+      radarState.activeLayerType = "satellite";
+      document.getElementById("layerSatBtn").className =
+        "px-3 py-1.5 rounded-full text-xs font-semibold bg-sky-500/35 text-white border border-sky-300/40 transition cursor-pointer";
+      document.getElementById("layerRadarBtn").className =
+        "px-3 py-1.5 rounded-full text-xs font-semibold text-white/75 hover:text-white transition cursor-pointer";
+      setupActiveRadarLayer();
+    });
+
+    document.getElementById("recenterMapBtn").addEventListener("click", () => {
+      if (state.lat != null && state.lon != null && radarState.map) {
+        radarState.map.setView([state.lat, state.lon], 9, { animate: true });
+      }
+    });
+
+    // =========================================================================
+    // 4. DÜRÜST GPS & TERS COĞRAFİ KODLAMA (ASLA BAŞKA ŞEHİR ATAMAZ)
+    // =========================================================================
+    function updateGpsBanner(mode, title, desc, badgeText) {
+      const banner = document.getElementById("gpsBanner");
+      const dot = document.getElementById("gpsBannerDot");
+      const btnDot = document.getElementById("gpsBtnDot");
+      const btnText = document.getElementById("gpsBtnText");
+
+      document.getElementById("gpsBannerTitle").textContent = title;
+      document.getElementById("gpsBannerDesc").textContent = desc;
+      document.getElementById("gpsStateBadge").textContent = badgeText;
+
+      if (mode === "hidden") {
+        banner.classList.add("hidden");
+        btnDot.className = "w-2 h-2 rounded-full bg-emerald-400";
+        btnText.textContent = "GPS Aktif";
+        return;
+      }
+
+      banner.classList.remove("hidden");
+      if (mode === "error") {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-rose-400 shrink-0";
+        btnDot.className = "w-2 h-2 rounded-full bg-rose-400";
+        btnText.textContent = "GPS Engellendi";
+      } else {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0";
+        btnDot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse";
+        btnText.textContent = "GPS Bekleniyor";
+      }
+    }
+
+    async function reverseGeocode(lat, lon) {
+      // 1. OpenStreetMap Nominatim (ilçe / mahalle / il ayrımı)
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=12&addressdetails=1`,
+          { headers: { "Accept-Language": "tr" } }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const a = data.address || {};
+          const district = a.town || a.city_district || a.suburb || a.county || a.district || "";
+          const province = a.province || a.state || a.city || "";
+          const parts = [];
+          if (district && district.toLowerCase() !== province.toLowerCase()) parts.push(district);
+          if (province) parts.push(province);
+          if (parts.length > 0) return parts.join(", ");
+        }
+      } catch (_) {}
+
+      // 2. BigDataCloud Yedeği
+      try {
+        const res = await fetch(
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=tr`
+        );
+        if (res.ok) {
+          const d = await res.json();
+          const unique = [...new Set([d.locality, d.city, d.principalSubdivision].filter(Boolean))];
+          if (unique.length > 0) return unique.slice(0, 2).join(", ");
+        }
+      } catch (_) {}
+
+      return `${lat.toFixed(4)}°K, ${lon.toFixed(4)}°D`;
+    }
+
+    function requestGpsLocation() {
+      if (!navigator.geolocation) {
+        updateGpsBanner(
+          "error",
+          "Tarayıcı GPS Desteklemiyor",
+          "Kullandığınız tarayıcı GPS özelliğini desteklemiyor. Yukarıdaki arama kutusundan ilçe/şehir arayabilir veya aşağıdaki radar haritasına dokunabilirsiniz.",
+          "GPS Desteklenmiyor"
+        );
+        return;
+      }
+
+      updateGpsBanner(
+        "warn",
+        "GPS İzni Bekleniyor...",
+        "Tam bulunduğunuz noktanın verisini almak için konum izni istendi. Başka bir il kesinlikle otomatik atanmaz; dilerseniz yukarıdan aratabilir veya haritada istediğiniz noktaya dokunabilirsiniz.",
+        "Uydu Bağlantısı Aranıyor"
+      );
+
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          const placeName = await reverseGeocode(latitude, longitude);
+          await loadWeatherAt(latitude, longitude, placeName, "Doğrulanmış GPS Konumu", accuracy);
+        },
+        (err) => {
+          if (err.code === 1) {
+            updateGpsBanner(
+              "error",
+              "Önizleme Tarayıcısı GPS Engelledi — Şehir Arayın veya Haritaya Tıklayın",
+              "Uygulama içi önizleme penceresi güvenlik gereği konum iznini engelliyor. Hemen kullanmak için yukarıdan ilçenizi/şehrinizi arayın ya da aşağıdaki radar haritasında bulunduğunuz yere dokunun. Tam GPS için sayfayı Chrome veya Safari'de açabilirsiniz.",
+              "GPS İzin Engeli"
+            );
+          } else if (err.code === 2) {
+            updateGpsBanner(
+              "error",
+              "GPS Sinyali Alınamadı — Şehir Arayın veya Haritaya Tıklayın",
+              "Cihaz konum servisi kapalı veya uydu sinyali alınamıyor. Yukarıdaki arama kutusunu kullanabilir veya haritadan konum seçebilirsiniz.",
+              "Sinyal Yok"
+            );
+          } else {
+            updateGpsBanner(
+              "error",
+              "GPS Zaman Aşımı — Şehir Arayın veya Haritaya Tıklayın",
+              "Konum yanıtı zamanında gelmedi. 'GPS Konumu Al' ile tekrar deneyebilir veya haritada bulunduğunuz noktaya dokunabilirsiniz.",
+              "Zaman Aşımı"
+            );
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
+        }
+      );
+    }
+
+    // =========================================================================
+    // 5. ÇOKLU MODEL VERİSİ VE GÜNLÜK TÜRKÇE TAVSİYE MOTORU
+    // =========================================================================
+    function compassDir(deg) {
+      if (typeof deg !== "number" || Number.isNaN(deg)) return "—";
+      const dirs = ["Kuzey", "Kuzeydoğu", "Doğu", "Güneydoğu", "Güney", "Güneybatı", "Batı", "Kuzeybatı"];
+      return dirs[Math.round(deg / 45) % 8];
+    }
+
+    function uvLabel(uv) {
+      if (uv < 3) return "Düşük";
+      if (uv < 6) return "Orta";
+      if (uv < 8) return "Yüksek";
+      if (uv < 11) return "Çok Yüksek";
+      return "Aşırı";
+    }
+
+    function buildPlainAdvice(cur, hourly, startIdx) {
+      const temp = cur.temperature_2m ?? 15;
+      const feels = cur.apparent_temperature ?? temp;
+      const wind = cur.wind_speed_10m ?? 0;
+      const gusts = cur.wind_gusts_10m ?? wind;
+      const code = cur.weather_code ?? 0;
+
+      // Önümüzdeki 2-3 saatlik yakın yağış analizi
+      let upcomingRainHour = null;
+      let maxPop3h = 0;
+      let totalPrecip3h = 0;
+
+      for (let i = startIdx; i < Math.min((hourly.time || []).length, startIdx + 3); i++) {
+        const pop = hourly.precipitation_probability?.[i] ?? 0;
+        const mm = hourly.precipitation?.[i] ?? 0;
+        if (pop > maxPop3h) maxPop3h = pop;
+        totalPrecip3h += mm;
+        if ((pop >= 45 || mm >= 0.3) && !upcomingRainHour) {
+          upcomingRainHour = new Date(hourly.time[i]).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+        }
+      }
+
+      const advices = [];
+
+      // Sıcaklık ve giyim tavsiyesi
+      if (feels <= 2) {
+        advices.push("Hava dondurucu soğuk; kalın mont, bere ve eldiven tercih edin, gece buzlanmaya karşı dikkatli olun.");
+      } else if (feels <= 10) {
+        advices.push("Serin ve üşütücü bir hava hakim; katmanlı giyinmeniz ve rüzgar kesici ceket almanız faydalı olur.");
+      } else if (feels <= 21) {
+        advices.push("Dışarıda vakit geçirmek için oldukça dengeli ve ferah bir sıcaklık var; ince bir üst yeterli olacaktır.");
+      } else if (feels <= 30) {
+        advices.push("Ilık ve güneşli bir hava bekleniyor; açık renkli, nefes alan kıyafetler tercih edebilirsiniz.");
+      } else {
+        advices.push("Yüksek sıcaklık etkili; öğle saatlerinde doğrudan güneş altında kalmamaya ve bol su tüketmeye özen gösterin.");
+      }
+
+      // Yağış ve fırtına tavsiyesi
+      if ([95, 96, 99].includes(code)) {
+        advices.push("Bölgede gökgürültülü fırtına aktivitesi bulunuyor; açık alanlardan uzak durun ve radar halkalarını takip edin.");
+      } else if ([71, 73, 75, 77, 85, 86].includes(code) || (temp <= 2 && totalPrecip3h > 0.2)) {
+        advices.push("Kar yağışı ve kaygan zemin riski mevcut; yola çıkacaksanız kış ekipmanlarınızı kontrol edin.");
+      } else if (upcomingRainHour || [51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) {
+        advices.push("Yanınıza şemsiye veya yağmurluk almanız önerilir.");
+      }
+
+      // Rüzgar uyarısı
+      if (gusts >= 45 || wind >= 32) {
+        advices.push(`Rüzgar hamleleri ${Math.round(gusts)} km/s hızına ulaşıyor; yüksek ve açık alanlarda dikkatli olun.`);
+      }
+
+      // 2 saatlik yakınlık özeti
+      let proximityMsg = "";
+      let icon = "🌤️";
+      if ([95, 96, 99].includes(code)) {
+        icon = "⛈️";
+        proximityMsg = "Aktif fırtına hücresi konumunuza çok yakın. Yukarıdaki radardan 15 km halkası içindeki kırmızı/mor kütleleri izleyin.";
+      } else if (upcomingRainHour) {
+        icon = "🌧️";
+        proximityMsg = `Yakın Takip: Önümüzdeki 2–3 saat içinde yağış geçişi bekleniyor (en yüksek olasılık %${maxPop3h}, tahmini saat ${upcomingRainHour}).`;
+      } else if (maxPop3h >= 25) {
+        icon = "⛅";
+        proximityMsg = `Yakın Takip: Konumunuzda hemen yağış görünmüyor ancak çevrede yerel bulutlanma mevcut (yağış ihtimali %${maxPop3h}).`;
+      } else {
+        icon = temp <= 3 ? "❄️" : "☀️";
+        proximityMsg = "Yakın Takip: Konumunuzda önümüzdeki 2 saat içinde yağış beklenmiyor; radar çevresi sakin.";
+      }
+
+      return {
+        icon,
+        advice: advices.join(" "),
+        proximity: proximityMsg
+      };
+    }
+
+    async function loadWeatherAt(lat, lon, label, sourceText = "Seçilen Konum", accuracy = null) {
+      const refreshIcon = document.getElementById("refreshIcon");
+      refreshIcon.classList.add("animate-spin");
+
+      state.lat = lat;
+      state.lon = lon;
+      state.label = label;
+      state.sourceType = sourceText;
+
+      updateMapLocationPin(lat, lon);
+
+      const params = new URLSearchParams({
+        latitude: lat,
+        longitude: lon,
+        timezone: "auto",
+        current: "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_gusts_10m,wind_direction_10m,dew_point_2m,uv_index",
+        hourly: "temperature_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m",
+        daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max",
+        forecast_days: "10"
+      });
+
+      const [mainRes, ecmwfRes, gfsRes] = await Promise.allSettled([
+        fetch(`https://api.open-meteo.com/v1/forecast?${params.toString()}`).then((r) => r.json()),
+        fetch(`https://api.open-meteo.com/v1/ecmwf?latitude=${lat}&longitude=${lon}&current=temperature_2m&timezone=auto`).then((r) => r.json()),
+        fetch(`https://api.open-meteo.com/v1/gfs?latitude=${lat}&longitude=${lon}&current=temperature_2m&timezone=auto`).then((r) => r.json())
+      ]);
+
+      refreshIcon.classList.remove("animate-spin");
+
+      if (mainRes.status !== "fulfilled" || !mainRes.value?.current) {
+        updateGpsBanner(
+          "error",
+          "Meteoroloji Servisine Erişilemedi",
+          "Hava durumu verisi şu an çekilemedi. İnternet bağlantınızı kontrol edip yenile butonuna dokunun.",
+          "Bağlantı Hatası"
+        );
+        return;
+      }
+
+      const data = mainRes.value;
+      const cur = data.current;
+      const wmoInfo = WMO[cur.weather_code] || ["Parçalı Bulutlu", "⛅", "partly"];
+
+      // Canlı atmosfer durumunu güncelle
+      state.liveIsDay = cur.is_day === 1;
+      state.liveTheme = wmoInfo[2];
+      state.liveWindKmh = cur.wind_speed_10m ?? 12;
+      state.liveCloudCover = cur.cloud_cover ?? 40;
+
+      if (sourceText.includes("GPS")) {
+        updateGpsBanner("hidden", "", "", "");
+      } else {
+        document.getElementById("gpsBanner").classList.add("hidden");
+      }
+
+      // Kahraman alanı
+      document.getElementById("heroSourceText").textContent = sourceText;
+      document.getElementById("heroSourceDot").className =
+        sourceText.includes("GPS") ? "w-2 h-2 rounded-full bg-emerald-400" : "w-2 h-2 rounded-full bg-sky-300";
+      document.getElementById("locName").textContent = label;
+      document.getElementById("locCoords").textContent =
+        `${lat.toFixed(4)}°K, ${lon.toFixed(4)}°D` + (accuracy ? ` • GPS Doğruluğu: ~${Math.round(accuracy)}m` : "");
+      document.getElementById("tempHero").textContent = `${Math.round(cur.temperature_2m)}°`;
+      document.getElementById("condHero").textContent = `${wmoInfo[1]} ${wmoInfo[0]}`;
+
+      const todayMax = data.daily?.temperature_2m_max?.[0];
+      const todayMin = data.daily?.temperature_2m_min?.[0];
+      const feelsStr = cur.apparent_temperature != null ? `${Math.round(cur.apparent_temperature)}°` : "--°";
+      document.getElementById("hiloHero").textContent =
+        `Hissedilen ${feelsStr} • Y: ${todayMax != null ? Math.round(todayMax) : "--"}°  D: ${todayMin != null ? Math.round(todayMin) : "--"}°`;
+
+      // Çoklu model tutarlılığı
+      const ecmwfTemp = ecmwfRes.status === "fulfilled" ? ecmwfRes.value?.current?.temperature_2m : null;
+      const gfsTemp = gfsRes.status === "fulfilled" ? gfsRes.value?.current?.temperature_2m : null;
+      const validTemps = [cur.temperature_2m, ecmwfTemp, gfsTemp].filter((v) => typeof v === "number");
+      const spread = validTemps.length > 1 ? Math.max(...validTemps) - Math.min(...validTemps) : 0;
+      const consistency = Math.max(82, Math.min(99, Math.round(99 - spread * 4.5)));
+
+      const modelChips = [`<span>Hibrit: <strong>${cur.temperature_2m.toFixed(1)}°</strong></span>`];
+      if (typeof ecmwfTemp === "number") modelChips.push(`<span>ECMWF: <strong>${ecmwfTemp.toFixed(1)}°</strong></span>`);
+      if (typeof gfsTemp === "number") modelChips.push(`<span>GFS: <strong>${gfsTemp.toFixed(1)}°</strong></span>`);
+      modelChips.push(`<span class="text-emerald-300 font-bold">Model Tutarlılığı %${consistency}</span>`);
+      document.getElementById("modelBar").innerHTML = modelChips.join('<span class="opacity-40">•</span>');
+
+      // Saatlik başlangıç indeksini bul
+      const hTimes = data.hourly?.time || [];
+      const nowMs = Date.now();
+      let startIdx = 0;
+      for (let i = 0; i < hTimes.length; i++) {
+        if (new Date(hTimes[i]).getTime() >= nowMs - 3600000) {
+          startIdx = i;
+          break;
+        }
+      }
+
+      // Türkçe günlük tavsiye & 2 saatlik yakın takip özeti
+      const summary = buildPlainAdvice(cur, data.hourly || {}, startIdx);
+      document.getElementById("adviceIcon").textContent = summary.icon;
+      document.getElementById("adviceText").textContent = summary.advice;
+      document.getElementById("proximityText").textContent = summary.proximity;
+
+      // 24 Saatlik Tahmin Şeridi
+      const hourlyEl = document.getElementById("hourlyList");
+      hourlyEl.innerHTML = "";
+      for (let i = startIdx; i < Math.min(hTimes.length, startIdx + 24); i++) {
+        const dt = new Date(hTimes[i]);
+        const isNow = i === startIdx;
+        const hourStr = isNow
+          ? "Şimdi"
+          : dt.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+        const info = WMO[data.hourly.weather_code[i]] || ["", "🌡️", "partly"];
+        const pop = data.hourly.precipitation_probability?.[i] ?? 0;
+        const temp = Math.round(data.hourly.temperature_2m[i]);
+        const wind = Math.round(data.hourly.wind_speed_10m?.[i] ?? 0);
+
+        const card = document.createElement("div");
+        card.className = `min-w-[74px] rounded-2xl py-2.5 px-2 text-center shrink-0 border ${
+          isNow ? "bg-white/20 border-white/35" : "bg-white/5 border-white/5"
+        }`;
+        card.innerHTML = `
+          <div class="text-xs text-white/85 font-medium tabular-nums">${hourStr}</div>
+          <div class="text-xl my-1.5">${info[1]}</div>
+          <div class="text-[11px] font-semibold text-sky-300 h-4 tabular-nums">${pop >= 15 ? `%${pop}` : ""}</div>
+          <div class="text-sm font-bold text-white tabular-nums mt-0.5">${temp}°</div>
+          <div class="text-[10px] text-white/60 tabular-nums mt-1">${wind} km/s</div>
+        `;
+        hourlyEl.appendChild(card);
+      }
+
+      // 10 Günlük Tahmin Listesi
+      const dailyEl = document.getElementById("dailyList");
+      dailyEl.innerHTML = "";
+      const days = data.daily?.time || [];
+      const mins = data.daily?.temperature_2m_min || [];
+      const maxs = data.daily?.temperature_2m_max || [];
+      const allMin = Math.min(...mins.filter((v) => typeof v === "number"));
+      const allMax = Math.max(...maxs.filter((v) => typeof v === "number"));
+      const span = Math.max(1, allMax - allMin);
+
+      days.forEach((dStr, idx) => {
+        const dateObj = new Date(`${dStr}T12:00:00`);
+        const dayLabel =
+          idx === 0
+            ? "Bugün"
+            : dateObj.toLocaleDateString("tr-TR", { weekday: "short", day: "numeric" });
+        const info = WMO[data.daily.weather_code[idx]] || ["", "🌡️", "partly"];
+        const pop = data.daily.precipitation_probability_max?.[idx] ?? 0;
+        const minVal = Math.round(mins[idx]);
+        const maxVal = Math.round(maxs[idx]);
+        const leftPct = ((mins[idx] - allMin) / span) * 100;
+        const widthPct = Math.max(8, ((maxs[idx] - mins[idx]) / span) * 100);
+
+        const row = document.createElement("div");
+        row.className = "py-2.5 flex items-center justify-between gap-2.5 text-sm";
+        row.innerHTML = `
+          <span class="w-20 sm:w-24 font-semibold capitalize text-white truncate">${dayLabel}</span>
+          <div class="flex items-center gap-1.5 w-16 shrink-0">
+            <span class="text-lg">${info[1]}</span>
+            <span class="text-[11px] font-semibold text-sky-300 tabular-nums">${pop >= 15 ? `%${pop}` : ""}</span>
+          </div>
+          <div class="flex items-center gap-2.5 flex-1 max-w-[240px]">
+            <span class="w-8 text-right text-white/75 font-medium tabular-nums">${minVal}°</span>
+            <div class="temp-bar-track flex-1">
+              <div class="temp-bar-fill" style="left:${leftPct.toFixed(1)}%; width:${widthPct.toFixed(1)}%;"></div>
+            </div>
+            <span class="w-8 text-right text-white font-bold tabular-nums">${maxVal}°</span>
+          </div>
+        `;
+        dailyEl.appendChild(row);
+      });
+
+      // Rüzgar & Pusula
+      const windDeg = cur.wind_direction_10m ?? 0;
+      document.getElementById("windStat").textContent = `${Math.round(cur.wind_speed_10m)} km/s`;
+      document.getElementById("windSub").textContent =
+        `Hamle: ${cur.wind_gusts_10m != null ? Math.round(cur.wind_gusts_10m) : "--"} km/s • Yön: ${compassDir(windDeg)} (${Math.round(windDeg)}°)`;
+      document.getElementById("compassNeedle").setAttribute("transform", `rotate(${windDeg} 50 50)`);
+
+      // Nem & Çiy Noktası
+      const hum = cur.relative_humidity_2m ?? 0;
+      document.getElementById("humStat").textContent = `%${hum}`;
+      document.getElementById("dewStat").textContent =
+        `Çiy: ${cur.dew_point_2m != null ? Math.round(cur.dew_point_2m) : "--"}°`;
+      document.getElementById("comfortBadge").textContent =
+        hum < 35 ? "Kuru Hava" : hum > 75 ? "Yüksek Nem" : "İdeal Nem";
+      document.getElementById("humSub").textContent =
+        `Hissedilen: ${feelsStr} • Bulut örtüsü: %${cur.cloud_cover ?? "--"}`;
+
+      // Basınç Barometresi
+      const press = cur.surface_pressure ?? 1013;
+      document.getElementById("pressureStat").textContent = `${Math.round(press)} hPa`;
+      document.getElementById("pressureLabel").textContent =
+        press < 1005 ? "Alçak Basınç (Yağışa Açık)" : press > 1022 ? "Yüksek Basınç (Açık)" : "Dengeli / Normal";
+      const pressPct = Math.max(4, Math.min(96, ((press - 980) / (1045 - 980)) * 100));
+      document.getElementById("pressureMarker").style.left = `${pressPct.toFixed(1)}%`;
+
+      // UV & Güneş Döngüsü
+      const uvVal = typeof cur.uv_index === "number" ? cur.uv_index : (data.daily?.uv_index_max?.[0] ?? 0);
+      document.getElementById("uvStat").textContent = `UV ${uvVal.toFixed(1)}`;
+      document.getElementById("uvBadge").textContent = uvLabel(uvVal);
+
+      const sunriseIso = data.daily?.sunrise?.[0];
+      const sunsetIso = data.daily?.sunset?.[0];
+      if (sunriseIso && sunsetIso) {
+        const sr = new Date(sunriseIso);
+        const ss = new Date(sunsetIso);
+        document.getElementById("sunriseText").textContent = sr.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+        document.getElementById("sunsetText").textContent = ss.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+
+        const totalMs = Math.max(1, ss.getTime() - sr.getTime());
+        const progress = Math.max(0, Math.min(1, (Date.now() - sr.getTime()) / totalMs));
+        const p0 = { x: 22, y: 56 };
+        const p1 = { x: 110, y: -6 };
+        const p2 = { x: 198, y: 56 };
+        const bx = (1 - progress) * (1 - progress) * p0.x + 2 * (1 - progress) * progress * p1.x + progress * progress * p2.x;
+        const by = (1 - progress) * (1 - progress) * p0.y + 2 * (1 - progress) * progress * p1.y + progress * progress * p2.y;
+        document.getElementById("sunMarker").setAttribute("transform", `translate(${bx.toFixed(1)}, ${by.toFixed(1)})`);
+      }
+
+      document.getElementById("heroSection").classList.remove("hidden");
+      document.getElementById("adviceCard").classList.remove("hidden");
+      document.getElementById("forecastSections").classList.remove("hidden");
+    }
+
+    // =========================================================================
+    // 6. CANLI İLÇE / ŞEHİR ARAMA VE BUTON ETKİLEŞİMLERİ
+    // =========================================================================
+    const searchInput = document.getElementById("searchInput");
+    const suggestionsBox = document.getElementById("suggestionsBox");
+    let searchTimer = null;
+
+    async function searchAndSelectFirst(query) {
+      const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=tr&format=json`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!data.results || !data.results.length) {
+        throw new Error(`"${query}" için konum bulunamadı. Farklı bir ilçe veya şehir adı deneyin.`);
+      }
+      const r = data.results[0];
+      const label = [r.name, r.admin1, r.country].filter(Boolean).slice(0, 2).join(", ");
+      await loadWeatherAt(r.latitude, r.longitude, label, "Aranan Konum");
+    }
+
+    searchInput.addEventListener("input", () => {
+      const q = searchInput.value.trim();
+      clearTimeout(searchTimer);
+
+      if (q.length < 2) {
+        suggestionsBox.classList.add("hidden");
+        return;
+      }
+
+      searchTimer = setTimeout(async () => {
+        try {
+          const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=tr&format=json`;
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const data = await res.json();
+
+          if (!data.results || !data.results.length) {
+            suggestionsBox.innerHTML = `<div class="px-4 py-3 text-xs text-white/70">Eşleşen konum bulunamadı</div>`;
+            suggestionsBox.classList.remove("hidden");
+            return;
+          }
+
+          suggestionsBox.innerHTML = data.results
+            .map((item) => {
+              const sub = [item.admin1, item.country].filter(Boolean).join(", ");
+              const fullTitle = [item.name, item.admin1].filter(Boolean).join(", ");
+              return `
+                <button
+                  type="button"
+                  data-lat="${item.latitude}"
+                  data-lon="${item.longitude}"
+                  data-label="${fullTitle}"
+                  class="suggestion-btn w-full text-left px-4 py-3 hover:bg-white/10 transition flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div>
+                    <div class="text-sm font-semibold text-white">${item.name}</div>
+                    <div class="text-xs text-white/70">${sub}</div>
+                  </div>
+                  <span class="text-[11px] font-mono text-white/55">${item.latitude.toFixed(2)}°, ${item.longitude.toFixed(2)}°</span>
+                </button>
+              `;
+            })
+            .join("");
+
+          suggestionsBox.classList.remove("hidden");
+
+          document.querySelectorAll(".suggestion-btn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const lat = parseFloat(btn.dataset.lat);
+              const lon = parseFloat(btn.dataset.lon);
+              const label = btn.dataset.label;
+              searchInput.value = label;
+              suggestionsBox.classList.add("hidden");
+              await loadWeatherAt(lat, lon, label, "Seçilen Konum");
+            });
+          });
+        } catch (_) {}
+      }, 240);
+    });
+
+    document.getElementById("searchBtn").addEventListener("click", async () => {
+      const q = searchInput.value.trim();
+      if (!q) return;
+      suggestionsBox.classList.add("hidden");
+      try {
+        await searchAndSelectFirst(q);
+      } catch (err) {
+        updateGpsBanner("error", "Konum Bulunamadı", err.message, "Arama Hatası");
+      }
+    });
+
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        document.getElementById("searchBtn").click();
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!searchInput.contains(e.target) && !suggestionsBox.contains(e.target)) {
+        suggestionsBox.classList.add("hidden");
+      }
+    });
+
+    document.getElementById("gpsBtn").addEventListener("click", requestGpsLocation);
+    document.getElementById("retryGpsBtn").addEventListener("click", requestGpsLocation);
+
+    document.getElementById("refreshBtn").addEventListener("click", async () => {
+      fetchRainViewerFrames();
+      if (state.lat != null && state.lon != null) {
+        await loadWeatherAt(state.lat, state.lon, state.label, state.sourceType);
+      } else {
+        requestGpsLocation();
+      }
+    });
+
+    // Uygulama başlangıcı
+    window.addEventListener("DOMContentLoaded", () => {
+      initRadarMap();
+      requestGpsLocation();
+    });
+  </script>
+</body>
+</html>
